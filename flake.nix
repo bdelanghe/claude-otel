@@ -56,21 +56,24 @@
               conf=$(grep -o '/nix/store/[^ ]*-otelcol-claude.yaml' ${wrapper})
               OO_TOKEN=x otelcol-contrib validate --config="$conf"
               for p in metrics logs traces; do yq -e ".service.pipelines.$p.exporters | contains([\"otlphttp/extra\"])" "$conf" >/dev/null; done
-              ! yq -e '.service.pipelines["traces/browsing"].exporters | contains(["otlphttp/extra"])' "$conf" >/dev/null
+              if yq -e '.service.pipelines["traces/browsing"].exporters | contains(["otlphttp/extra"])' "$conf" >/dev/null; then echo "unexpected match: yq -e '.service.pipelines[traces/browsi" >&2; exit 1; fi
               # Caddy's log, in the logs pipeline only, as service `caddy`; and with no path, the config still validates and has no receiver.
               yq -e '.service.pipelines.logs.receivers | contains(["filelog/caddy"])' "$conf" >/dev/null
               yq -e '.receivers["filelog/caddy"].resource["service.name"] == "caddy"' "$conf" >/dev/null
-              ! yq -e '.service.pipelines.traces.receivers | contains(["filelog/caddy"])' "$conf" >/dev/null
+              if yq -e '.service.pipelines.traces.receivers | contains(["filelog/caddy"])' "$conf" >/dev/null; then echo "unexpected match: yq -e '.service.pipelines.traces.receive" >&2; exit 1; fi
               noCaddyConf=$(grep -o '/nix/store/[^ ]*-otelcol-claude.yaml' ${wrapperOf noCaddy})
               OO_TOKEN=x otelcol-contrib validate --config="$noCaddyConf"
-              ! grep -q 'filelog' "$noCaddyConf"
+              if grep -q 'filelog' "$noCaddyConf"; then echo "unexpected match: grep -q 'filelog' $noCaddyConf" >&2; exit 1; fi
               # Host metrics: off by default (no receiver); on, in the metrics pipeline only, without a process scraper, and valid.
-              ! grep -q 'hostmetrics' "$conf"
+              if grep -q 'host_metrics' "$conf"; then echo "unexpected match: grep -q 'host_metrics' $conf" >&2; exit 1; fi
               hostConf=$(grep -o '/nix/store/[^ ]*-otelcol-claude.yaml' ${wrapperOf withHost})
               OO_TOKEN=x otelcol-contrib validate --config="$hostConf"
-              yq -e '.service.pipelines.metrics.receivers | contains(["hostmetrics"])' "$hostConf" >/dev/null
-              ! yq -e '.service.pipelines.logs.receivers | contains(["hostmetrics"])' "$hostConf" >/dev/null
-              ! yq -e '.receivers.hostmetrics.scrapers | has("process")' "$hostConf" >/dev/null
+              yq -e '.service.pipelines.metrics.receivers | contains(["host_metrics"])' "$hostConf" >/dev/null
+              yq -e '.receivers.host_metrics.scrapers.network.include.interfaces | length > 0' "$hostConf" >/dev/null
+              yq -e '.receivers.host_metrics.scrapers.filesystem.include_mount_points.mount_points[0] == "/System/Volumes/Data"' "$hostConf" >/dev/null
+              yq -e '.receivers.host_metrics.scrapers.load.cpu_average == true' "$hostConf" >/dev/null
+              if yq -e '.service.pipelines.logs.receivers | contains(["host_metrics"])' "$hostConf" >/dev/null; then echo "unexpected match: yq -e '.service.pipelines.logs.receivers" >&2; exit 1; fi
+              if yq -e '.receivers.host_metrics.scrapers | has("process")' "$hostConf" >/dev/null; then echo "unexpected match: yq -e '.receivers.host_metrics.scrapers |" >&2; exit 1; fi
               grep -q 'ZO_DATA_RETENTION_DAYS=7' ${oo}
               grep -q 'ZO_HTTP_ADDR=127.0.0.1' ${oo}
               touch $out
