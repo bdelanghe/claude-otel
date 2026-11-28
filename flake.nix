@@ -39,6 +39,7 @@
           };
           off = hm { };
           noCaddy = hm { programs.claudeOtel = { enable = true; caddyAccessLog.path = null; }; };
+          withHost = hm { programs.claudeOtel = { enable = true; hostMetrics.enable = true; }; };
           wrapperOf = c: builtins.head c.launchd.agents.otelcol-claude.config.ProgramArguments;
           wrapper = wrapperOf on;
           oo = builtins.head on.launchd.agents.openobserve.config.ProgramArguments;
@@ -63,6 +64,13 @@
               noCaddyConf=$(grep -o '/nix/store/[^ ]*-otelcol-claude.yaml' ${wrapperOf noCaddy})
               OO_TOKEN=x otelcol-contrib validate --config="$noCaddyConf"
               ! grep -q 'filelog' "$noCaddyConf"
+              # Host metrics: off by default (no receiver); on, in the metrics pipeline only, without a process scraper, and valid.
+              ! grep -q 'hostmetrics' "$conf"
+              hostConf=$(grep -o '/nix/store/[^ ]*-otelcol-claude.yaml' ${wrapperOf withHost})
+              OO_TOKEN=x otelcol-contrib validate --config="$hostConf"
+              yq -e '.service.pipelines.metrics.receivers | contains(["hostmetrics"])' "$hostConf" >/dev/null
+              ! yq -e '.service.pipelines.logs.receivers | contains(["hostmetrics"])' "$hostConf" >/dev/null
+              ! yq -e '.receivers.hostmetrics.scrapers | has("process")' "$hostConf" >/dev/null
               grep -q 'ZO_DATA_RETENTION_DAYS=7' ${oo}
               grep -q 'ZO_HTTP_ADDR=127.0.0.1' ${oo}
               touch $out

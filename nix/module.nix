@@ -43,6 +43,24 @@ let
   '');
   logsReceivers = lib.concatStringsSep ", " ([ "otlp" ] ++ lib.optional caddyEnabled caddyReceiverName);
 
+  # This machine's own metrics (CPU, memory, load, disk, filesystems, network) as OTel `system.*` semantic-convention metrics,
+  # read from the kernel the way top does (Mach host calls, sysctl, IOKit) by the hostmetrics receiver. No `process` scraper:
+  # per-process detail needs other processes' task ports, a privilege this collector must not hold.
+  hostMetricsName = "hostmetrics";
+  hostMetricsEnabled = cfg.hostMetrics.enable;
+  hostMetricsReceiver = lib.optionalString hostMetricsEnabled (indent ''
+    ${hostMetricsName}:
+      collection_interval: ${toString cfg.hostMetrics.intervalSeconds}s
+      scrapers:
+        cpu: {}
+        memory: {}
+        load: {}
+        disk: {}
+        filesystem: {}
+        network: {}
+  '');
+  metricsReceivers = lib.concatStringsSep ", " ([ "otlp" ] ++ lib.optional hostMetricsEnabled hostMetricsName);
+
   stateDir = "${config.home.homeDirectory}/.local/state";
   authFile = "${stateDir}/openobserve/auth.env";
 
@@ -63,7 +81,7 @@ let
         protocols:
           grpc: { endpoint: 127.0.0.1:4317 }
           http: { endpoint: 127.0.0.1:4318 }
-  '' + caddyReceiver + ''
+  '' + caddyReceiver + hostMetricsReceiver + ''
     processors:
       memory_limiter: { check_interval: 1s, limit_mib: 256, spike_limit_mib: 64 }
       batch: { timeout: 5s }
@@ -115,7 +133,7 @@ let
     service:
       pipelines:
         metrics:
-          receivers: [otlp]
+          receivers: [${metricsReceivers}]
           processors: [memory_limiter, batch]
           exporters: [otlphttp/openobserve, ${extra}file/metrics]
         logs:
@@ -213,6 +231,10 @@ in
       type = lib.types.nullOr lib.types.str;
       default = "/var/log/local-proxy-access.log";
       description = "Caddy's JSON access log, tailed as service `caddy` with trace_id parsed from its `traceparent` field. A file that does not exist yet is picked up when it appears. null turns the receiver off.";
+    };
+    hostMetrics = {
+      enable = lib.mkOption { type = lib.types.bool; default = false; description = "Scrape this machine's CPU, memory, load, disk, filesystem and network metrics (OTel system.* semantic conventions) into the metrics pipeline. No per-process scraper."; };
+      intervalSeconds = lib.mkOption { type = lib.types.ints.positive; default = 60; description = "Seconds between host metric scrapes."; };
     };
     browsing.serviceName = lib.mkOption { type = lib.types.str; default = "focus-observer-tabs"; description = "service.name of the spans routed to the separate `browsing` stream."; };
     extraExportersYaml = lib.mkOption {
