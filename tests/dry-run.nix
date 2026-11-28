@@ -20,6 +20,8 @@ pkgs.runCommand "claude-otel-dry-run" { } ''
   [ -z "$written" ] || { echo "dry run wrote:" >&2; echo "$written" >&2; exit 1; }
 
   bash -euo pipefail ${script}
-  [ -s "$TESTHOME/.claude/settings.json" ] && [ -s "$TESTHOME/.local/state/openobserve/auth.env" ]
+  # One test per line: errexit skips a failure on the left of &&.
+  [ -s "$TESTHOME/.claude/settings.json" ]
+  [ -s "$TESTHOME/.local/state/openobserve/auth.env" ]
   touch $out
 ''
