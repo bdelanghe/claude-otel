@@ -279,14 +279,24 @@ in
     # Note: settings.json .env OVERRIDES a real environment variable. Harmless
     # for telemetry; it is why nothing with an emergency-bypass story (e.g.
     # ANTHROPIC_BASE_URL) belongs here.
+    #
+    # An empty file counts as {} (jq prints nothing for no input, so it would
+    # stay empty); anything else that is not one JSON object fails the switch,
+    # untouched, rather than being skipped in silence with a temp file left.
     home.activation.claudeTelemetryEnv =
       config.lib.dag.entryAfter [ "writeBoundary" ] ''
         f="${cfgFile}"
         mkdir -p "$(dirname "$f")"
         [ -f "$f" ] || echo '{}' > "$f"
         tmp=$(mktemp "''${f}.XXXXXX")
-        ${pkgs.jq}/bin/jq --argjson add '${builtins.toJSON { env = telemetryEnv; }}' \
-          '. * $add' "$f" > "$tmp" && mv "$tmp" "$f"
+        if ! ${pkgs.jq}/bin/jq --slurp --argjson add '${builtins.toJSON { env = telemetryEnv; }}' \
+          'if length == 0 then {} elif length == 1 then .[0] else error("more than one JSON value") end
+           | if type == "object" then . * $add else error("not a JSON object") end' "$f" > "$tmp"; then
+          rm -f "$tmp"
+          echo "claude-otel: $f is not a JSON object; telemetry env not merged" >&2
+          exit 1
+        fi
+        mv "$tmp" "$f"
       '';
 
     home.packages = [ pkgs.opentelemetry-collector-contrib pkgs.openobserve ];
