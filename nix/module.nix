@@ -189,13 +189,14 @@ let
     # at a routable address.
     export ZO_GRPC_ADDR=127.0.0.1
     export ZO_TELEMETRY=false
-    # RETENTION. Without this, openobserve keeps every stream FOREVER — its
-    # default is 0, meaning no expiry — and this instance ingests real PII:
-    # prompts, tool arguments, file paths and URLs, off three OTLP pipelines.
-    # Applies as the DEFAULT for streams with no per-stream override; a stream
-    # with an explicit `data_retention` keeps it. Set your own number
-    # (openobserve.retentionDays).
-    export ZO_DATA_RETENTION_DAYS=${toString cfg.openobserve.retentionDays}
+    # RETENTION. Without this, openobserve keeps every stream for 3650 days —
+    # its default — and this instance ingests real PII: prompts, tool
+    # arguments, file paths and URLs, off three OTLP pipelines. Applies as the
+    # DEFAULT for streams with no per-stream override; a stream with an
+    # explicit `data_retention` keeps it. Set your own number
+    # (openobserve.retentionDays). The name is ZO_COMPACT_…: the compactor
+    # does the deleting, and an unknown ZO_* name is silently ignored.
+    export ZO_COMPACT_DATA_RETENTION_DAYS=${toString cfg.openobserve.retentionDays}
     exec ${pkgs.openobserve}/bin/openobserve
   '';
 
@@ -232,7 +233,7 @@ in
     };
     openobserve = {
       rootEmail = lib.mkOption { type = lib.types.str; default = "admin@localhost"; description = "Root user of the local OpenObserve (its password is generated once into ~/.local/state/openobserve/auth.env, 0600)."; };
-      retentionDays = lib.mkOption { type = lib.types.ints.positive; default = 30; description = "Default stream retention (ZO_DATA_RETENTION_DAYS); the data is prompts, tool arguments, paths and URLs."; };
+      retentionDays = lib.mkOption { type = lib.types.addCheck lib.types.ints.positive (n: n >= 3) // { description = "integer, at least 3"; }; default = 30; description = "Default stream retention in days (ZO_COMPACT_DATA_RETENTION_DAYS; OpenObserve will not start below 3); the data is prompts, tool arguments, paths and URLs."; };
     };
     caddyAccessLog.path = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
