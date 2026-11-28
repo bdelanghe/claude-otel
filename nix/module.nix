@@ -43,6 +43,31 @@ let
   '');
   logsReceivers = lib.concatStringsSep ", " ([ "otlp" ] ++ lib.optional caddyEnabled caddyReceiverName);
 
+  # This machine's own metrics (CPU, memory, load, disk, filesystems, network) as OTel `system.*` semantic-convention metrics,
+  # read from the kernel the way top does (Mach host calls, sysctl, IOKit) by the hostmetrics receiver. No `process` scraper:
+  # per-process detail needs other processes' task ports, a privilege this collector must not hold.
+  hostMetricsName = "host_metrics";
+  hostMetricsEnabled = cfg.hostMetrics.enable;
+  hostMetricsReceiver = lib.optionalString hostMetricsEnabled (indent ''
+    ${hostMetricsName}:
+      collection_interval: ${toString cfg.hostMetrics.intervalSeconds}s
+      scrapers:
+        cpu: {}
+        memory: {}
+        # cpu_average: load divided by the logical CPU count (per core), as the capacity budget is written.
+        load: { cpu_average: true }
+        disk: {}
+        filesystem:
+          # APFS volumes share one container's free space: report the data volume only, so nothing is counted twice.
+          include_mount_points: { mount_points: [ "/System/Volumes/Data" ], match_type: strict }
+          exclude_fs_types: { fs_types: [ devfs, autofs, nullfs ], match_type: strict }
+        # processes: process counts (running, blocked), top's "N total, M stuck" line, cheaply; no per-process scraper.
+        processes: {}
+        network:
+          include: { interfaces: [ ${lib.concatMapStringsSep ", " builtins.toJSON cfg.hostMetrics.interfaces} ], match_type: regexp }
+  '');
+  metricsReceivers = lib.concatStringsSep ", " ([ "otlp" ] ++ lib.optional hostMetricsEnabled hostMetricsName);
+
   stateDir = "${config.home.homeDirectory}/.local/state";
   authFile = "${stateDir}/openobserve/auth.env";
 
@@ -63,7 +88,7 @@ let
         protocols:
           grpc: { endpoint: 127.0.0.1:4317 }
           http: { endpoint: 127.0.0.1:4318 }
-  '' + caddyReceiver + ''
+  '' + caddyReceiver + hostMetricsReceiver + ''
     processors:
       memory_limiter: { check_interval: 1s, limit_mib: 256, spike_limit_mib: 64 }
       batch: { timeout: 5s }
@@ -115,7 +140,7 @@ let
     service:
       pipelines:
         metrics:
-          receivers: [otlp]
+          receivers: [${metricsReceivers}]
           processors: [memory_limiter, batch]
           exporters: [otlphttp/openobserve, ${extra}file/metrics]
         logs:
@@ -213,6 +238,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = "/var/log/local-proxy-access.log";
       description = "Caddy's JSON access log, tailed as service `caddy` with trace_id parsed from its `traceparent` field. A file that does not exist yet is picked up when it appears. null turns the receiver off.";
+    };
+    hostMetrics = {
+      enable = lib.mkOption { type = lib.types.bool; default = false; description = "Scrape this machine's CPU, memory, load, disk, filesystem and network metrics (OTel system.* semantic conventions) into the metrics pipeline. No per-process scraper."; };
+      intervalSeconds = lib.mkOption { type = lib.types.ints.positive; default = 60; description = "Seconds between host metric scrapes."; };
+      interfaces = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ "^en[0-9]+$" ]; description = "Network interfaces to report (regexps); the default skips loopback, utun and bridge interfaces, which carried 176 points a scrape on phobos."; };
     };
     browsing.serviceName = lib.mkOption { type = lib.types.str; default = "focus-observer-tabs"; description = "service.name of the spans routed to the separate `browsing` stream."; };
     extraExportersYaml = lib.mkOption {
