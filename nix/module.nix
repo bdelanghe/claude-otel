@@ -279,14 +279,21 @@ in
     # Note: settings.json .env OVERRIDES a real environment variable. Harmless
     # for telemetry; it is why nothing with an emergency-bypass story (e.g.
     # ANTHROPIC_BASE_URL) belongs here.
+    #
+    # Both activation blocks only report under DRY_RUN (`home-manager switch
+    # --dry-run`), as Home Manager asks of every block.
     home.activation.claudeTelemetryEnv =
       config.lib.dag.entryAfter [ "writeBoundary" ] ''
         f="${cfgFile}"
-        mkdir -p "$(dirname "$f")"
-        [ -f "$f" ] || echo '{}' > "$f"
-        tmp=$(mktemp "''${f}.XXXXXX")
-        ${pkgs.jq}/bin/jq --argjson add '${builtins.toJSON { env = telemetryEnv; }}' \
-          '. * $add' "$f" > "$tmp" && mv "$tmp" "$f"
+        if [[ -v DRY_RUN ]]; then
+          echo "would merge the telemetry env into $f"
+        else
+          mkdir -p "$(dirname "$f")"
+          [ -f "$f" ] || echo '{}' > "$f"
+          tmp=$(mktemp "''${f}.XXXXXX")
+          ${pkgs.jq}/bin/jq --argjson add '${builtins.toJSON { env = telemetryEnv; }}' \
+            '. * $add' "$f" > "$tmp" && mv "$tmp" "$f"
+        fi
       '';
 
     home.packages = [ pkgs.opentelemetry-collector-contrib pkgs.openobserve ];
@@ -295,8 +302,10 @@ in
     # store. Both daemons and any querying agent read it from here.
     home.activation.openobserveAuth =
       config.lib.dag.entryAfter [ "writeBoundary" ] ''
-        mkdir -p "${stateDir}/otelcol" "${stateDir}/openobserve/data"
-        if [ ! -f "${authFile}" ]; then
+        run mkdir -p "${stateDir}/otelcol" "${stateDir}/openobserve/data"
+        if [ ! -f "${authFile}" ] && [[ -v DRY_RUN ]]; then
+          echo "would generate the OpenObserve credential in ${authFile}"
+        elif [ ! -f "${authFile}" ]; then
           # openobserve enforces complexity: upper+lower+digit+special. Prefix
           # guarantees all classes; the hex tail carries the entropy.
           pass="Aa1!$(/usr/bin/openssl rand -hex 24)"
