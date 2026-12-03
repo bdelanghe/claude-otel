@@ -231,7 +231,13 @@ in
       description = "The Claude Code settings.json whose `env` gets the telemetry variables merged in at each switch (created as {} if missing; other keys kept).";
     };
     openobserve = {
-      rootEmail = lib.mkOption { type = lib.types.str; default = "admin@localhost"; description = "Root user of the local OpenObserve (its password is generated once into ~/.local/state/openobserve/auth.env, 0600)."; };
+      rootEmail = lib.mkOption {
+        # OpenObserve's own EMAIL_REGEX (src/config/src/utils/str.rs): it will not create a root user from anything else, and
+        # panics at startup instead. A bare host such as `admin@localhost` has no dotted domain and is rejected.
+        type = lib.types.strMatching "[a-zA-Z0-9_+-]+(\\.[a-zA-Z0-9_+-]+)*@[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*\\.[a-zA-Z]{2,63}";
+        default = "admin@localhost.localdomain";
+        description = "Root user of the local OpenObserve (its password is generated once into ~/.local/state/openobserve/auth.env, 0600). Needs a dotted domain (OpenObserve rejects `admin@localhost`); it is only a login, never mailed. Read once, when auth.env is first written.";
+      };
       retentionDays = lib.mkOption { type = lib.types.ints.positive; default = 30; description = "Default stream retention (ZO_DATA_RETENTION_DAYS); the data is prompts, tool arguments, paths and URLs."; };
     };
     caddyAccessLog.path = lib.mkOption {

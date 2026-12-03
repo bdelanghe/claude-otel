@@ -17,7 +17,7 @@ and are merged into `claudeSettingsFile`'s `env`, because a daemon-spawned sessi
 ```nix
 inputs.claude-otel = { url = "github:bdelanghe/claude-otel"; inputs.nixpkgs.follows = "nixpkgs"; inputs.home-manager.follows = "home-manager"; };
 # modules = [ claude-otel.homeManagerModules.default ];
-programs.claudeOtel = { enable = true; openobserve.rootEmail = "me@localhost"; };
+programs.claudeOtel = { enable = true; openobserve.rootEmail = "me@localhost.localdomain"; };
 ```
 
 ## Checks

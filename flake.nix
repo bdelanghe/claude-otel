@@ -15,16 +15,22 @@
       lib = nixpkgs.lib;
       systems = [ "aarch64-darwin" "x86_64-darwin" "x86_64-linux" "aarch64-linux" ];
       forAll = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      hmFor = pkgs: extra: (home-manager.lib.homeManagerConfiguration {
+        inherit pkgs;
+        modules = [ self.homeManagerModules.default { home = { username = "t"; homeDirectory = "/Users/t"; stateVersion = "24.11"; }; } extra ];
+      }).config;
+      # Every tests/*.nix is a check on every system (a function of { pkgs, lib, hm, home-manager } to a derivation):
+      # the module evaluates under Home Manager on Linux too, so these run wherever `nix flake check` does.
+      tests = pkgs: lib.mapAttrs'
+        (f: _: lib.nameValuePair (lib.removeSuffix ".nix" f) (import (./tests + "/${f}") { inherit pkgs lib home-manager; hm = hmFor pkgs; }))
+        (lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".nix" f) (builtins.readDir ./tests));
     in
     {
       homeManagerModules.default = import ./nix/module.nix;
 
-      checks = forAll (pkgs: lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin (
+      checks = forAll (pkgs: tests pkgs // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin (
         let
-          hm = extra: (home-manager.lib.homeManagerConfiguration {
-            inherit pkgs;
-            modules = [ self.homeManagerModules.default { home = { username = "t"; homeDirectory = "/Users/t"; stateVersion = "24.11"; }; } extra ];
-          }).config;
+          hm = hmFor pkgs;
           on = hm {
             programs.claudeOtel = {
               enable = true;
