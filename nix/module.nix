@@ -232,7 +232,13 @@ in
       description = "The Claude Code settings.json whose `env` gets the telemetry variables merged in at each switch (created as {} if missing; other keys kept).";
     };
     openobserve = {
-      rootEmail = lib.mkOption { type = lib.types.str; default = "admin@localhost"; description = "Root user of the local OpenObserve (its password is generated once into ~/.local/state/openobserve/auth.env, 0600)."; };
+      rootEmail = lib.mkOption {
+        # OpenObserve's own EMAIL_REGEX (src/config/src/utils/str.rs): it will not create a root user from anything else, and
+        # panics at startup instead. A bare host such as `admin@localhost` has no dotted domain and is rejected.
+        type = lib.types.strMatching "[a-zA-Z0-9_+-]+(\\.[a-zA-Z0-9_+-]+)*@[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*\\.[a-zA-Z]{2,63}";
+        default = "admin@localhost.localdomain";
+        description = "Root user of the local OpenObserve (its password is generated once into ~/.local/state/openobserve/auth.env, 0600). Needs a dotted domain (OpenObserve rejects `admin@localhost`); it is only a login, never mailed. Read once, when auth.env is first written.";
+      };
       retentionDays = lib.mkOption { type = lib.types.addCheck lib.types.ints.positive (n: n >= 3) // { description = "integer, at least 3"; }; default = 30; description = "Default stream retention in days (ZO_COMPACT_DATA_RETENTION_DAYS; OpenObserve will not start below 3); the data is prompts, tool arguments, paths and URLs."; };
     };
     caddyAccessLog.path = lib.mkOption {
@@ -280,14 +286,24 @@ in
     # Note: settings.json .env OVERRIDES a real environment variable. Harmless
     # for telemetry; it is why nothing with an emergency-bypass story (e.g.
     # ANTHROPIC_BASE_URL) belongs here.
+    #
+    # An empty file counts as {} (jq prints nothing for no input, so it would
+    # stay empty); anything else that is not one JSON object fails the switch,
+    # untouched, rather than being skipped in silence with a temp file left.
     home.activation.claudeTelemetryEnv =
       config.lib.dag.entryAfter [ "writeBoundary" ] ''
         f="${cfgFile}"
         mkdir -p "$(dirname "$f")"
         [ -f "$f" ] || echo '{}' > "$f"
         tmp=$(mktemp "''${f}.XXXXXX")
-        ${pkgs.jq}/bin/jq --argjson add '${builtins.toJSON { env = telemetryEnv; }}' \
-          '. * $add' "$f" > "$tmp" && mv "$tmp" "$f"
+        if ! ${pkgs.jq}/bin/jq --slurp --argjson add '${builtins.toJSON { env = telemetryEnv; }}' \
+          'if length == 0 then {} elif length == 1 then .[0] else error("more than one JSON value") end
+           | if type == "object" then . * $add else error("not a JSON object") end' "$f" > "$tmp"; then
+          rm -f "$tmp"
+          echo "claude-otel: $f is not a JSON object; telemetry env not merged" >&2
+          exit 1
+        fi
+        mv "$tmp" "$f"
       '';
 
     home.packages = [ pkgs.opentelemetry-collector-contrib pkgs.openobserve ];
