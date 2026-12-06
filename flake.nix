@@ -80,7 +80,7 @@
               yq -e '.receivers.host_metrics.scrapers.load.cpu_average == true' "$hostConf" >/dev/null
               if yq -e '.service.pipelines.logs.receivers | contains(["host_metrics"])' "$hostConf" >/dev/null; then echo "unexpected match: yq -e '.service.pipelines.logs.receivers" >&2; exit 1; fi
               if yq -e '.receivers.host_metrics.scrapers | has("process")' "$hostConf" >/dev/null; then echo "unexpected match: yq -e '.receivers.host_metrics.scrapers |" >&2; exit 1; fi
-              grep -q 'ZO_DATA_RETENTION_DAYS=7' ${oo}
+              grep -q 'ZO_COMPACT_DATA_RETENTION_DAYS=7' ${oo}
               grep -q 'ZO_HTTP_ADDR=127.0.0.1' ${oo}
               touch $out
             '';
