@@ -1,13 +1,16 @@
 { config, lib, pkgs, ... }:
 
 # claude-otel: Claude Code telemetry kept on the machine. A local OpenTelemetry collector (OTLP on 127.0.0.1:4317/4318)
-# fans out to a local OpenObserve (storage + SQL/HTTP query API), rotated JSONL files (the zero-dependency fallback),
+# fans out to a local OpenObserve (storage + SQL/HTTP query API), rotated JSONL files (the zero-dependency fallback; fileExport.enable),
 # and any extra exporters you add; Claude Code's OTEL_* environment points at it, in the session and in settings.json.
 # Spans from the browsing service (`browsing.serviceName`, e.g. a tab-focus extension) go to their own OpenObserve
 # stream, so URLs can get their own retention.
 let
   cfg = config.programs.claudeOtel;
-  extra = lib.concatMapStrings (n: n + ", ") cfg.extraExporterNames;
+  # Each pipeline's exporters: OpenObserve, the extra ones, and the signal's JSONL file when fileExport is on.
+  exportersFor = signal: lib.concatStringsSep ", "
+    ([ "otlphttp/openobserve" ] ++ cfg.extraExporterNames ++ lib.optional cfg.fileExport.enable "file/${signal}");
+  browsingExporters = lib.concatStringsSep ", " ([ "otlphttp/openobserve-browsing" ] ++ lib.optional cfg.fileExport.enable "file/traces");
   # Fragments are written at column 0 and sit under a top-level key, two spaces in.
   indent = text: lib.concatMapStrings (l: (if l == "" then "" else "  " + l) + "\n") (lib.splitString "\n" (lib.removeSuffix "\n" text));
   extraYaml = lib.optionalString (cfg.extraExportersYaml != "") (indent cfg.extraExportersYaml);
@@ -127,7 +130,7 @@ let
         headers:
           Authorization: "Basic ''${env:OO_TOKEN}"
           stream-name: browsing
-  '' + extraYaml + ''
+  '' + extraYaml + lib.optionalString cfg.fileExport.enable (indent ''
       file/metrics:
         path: ${stateDir}/otelcol/metrics.jsonl
         rotation: { max_megabytes: 20, max_backups: 2 }
@@ -137,20 +140,21 @@ let
       file/logs:
         path: ${stateDir}/otelcol/logs.jsonl
         rotation: { max_megabytes: 20, max_backups: 2 }
+  '') + ''
     service:
       pipelines:
         metrics:
           receivers: [${metricsReceivers}]
           processors: [memory_limiter, batch]
-          exporters: [otlphttp/openobserve, ${extra}file/metrics]
+          exporters: [${exportersFor "metrics"}]
         logs:
           receivers: [${logsReceivers}]
           processors: [memory_limiter, batch]
-          exporters: [otlphttp/openobserve, ${extra}file/logs]
+          exporters: [${exportersFor "logs"}]
         traces:
           receivers: [otlp]
           processors: [memory_limiter, filter/drop-browsing, batch]
-          exporters: [otlphttp/openobserve, ${extra}file/traces]
+          exporters: [${exportersFor "traces"}]
 
         # Browsing, to its own stream and NOT to the extra exporters.
         #
@@ -160,13 +164,14 @@ let
         # a decision to make deliberately rather than by inheriting a default
         # pipeline.
         #
-        # file/traces stays: it rotates at 20MB with 2 backups, so it is
-        # already self-bounding, and it is the local copy that makes the
-        # collector debuggable when OpenObserve is down.
+        # file/traces stays while fileExport is on: it rotates at 20MB with 2
+        # backups, so it is already self-bounding, and it is the local copy
+        # that makes the collector debuggable when OpenObserve is down. With
+        # fileExport off, no URL reaches a file at all.
         traces/browsing:
           receivers: [otlp]
           processors: [memory_limiter, filter/only-browsing, batch]
-          exporters: [otlphttp/openobserve-browsing, file/traces]
+          exporters: [${browsingExporters}]
   '');
 
   collectorWrapper = pkgs.writeShellScript "otelcol-claude" ''
@@ -250,6 +255,11 @@ in
       enable = lib.mkOption { type = lib.types.bool; default = false; description = "Scrape this machine's CPU, memory, load, disk, filesystem and network metrics (OTel system.* semantic conventions) into the metrics pipeline. No per-process scraper."; };
       intervalSeconds = lib.mkOption { type = lib.types.ints.positive; default = 60; description = "Seconds between host metric scrapes."; };
       interfaces = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ "^en[0-9]+$" ]; description = "Network interfaces to report (regexps); the default skips loopback, utun and bridge interfaces, which carried 176 points a scrape on phobos."; };
+    };
+    fileExport.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Also write every signal to rotated JSONL files under ~/.local/state/otelcol (20 MB, 2 backups each; browsing spans included). The local fallback when OpenObserve is down. Off, OpenObserve and the extra exporters are the only sinks, and nothing is written to disk by the collector itself.";
     };
     browsing.serviceName = lib.mkOption { type = lib.types.str; default = "focus-observer-tabs"; description = "service.name of the spans routed to the separate `browsing` stream."; };
     extraExportersYaml = lib.mkOption {
